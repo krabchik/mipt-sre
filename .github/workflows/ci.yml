@@ -36,7 +36,7 @@ jobs:
 
       - name: Build binary
         working-directory: homework/hw2/app
-        run: go build ./...
+        run: go build -o /tmp/server ./src
 
       - name: Build container image
         working-directory: homework/hw2/app
