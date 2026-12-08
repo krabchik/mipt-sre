@@ -1,0 +1,79 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: homework/hw2/app/go.mod
+          cache: true
+
+      - name: Run unit tests
+        working-directory: homework/hw2/app
+        run: go test ./...
+
+  build:
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: homework/hw2/app/go.mod
+          cache: true
+
+      - name: Build binary
+        working-directory: homework/hw2/app
+        run: go build -o /tmp/server ./src
+
+      - name: Build container image
+        working-directory: homework/hw2/app
+        run: docker build --tag ci-starter:${{ github.sha }} .
+
+  container-smoke:
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Build container image
+        working-directory: homework/hw2/app
+        run: docker build --tag ci-starter:${{ github.sha }} .
+
+      - name: Start application container
+        run: docker run -d --rm --name ci-starter -p 8080:8080 -p 8081:8081 -e APP_VERSION=ci-${{ github.sha }} -e APP_PUBLIC_PORT=8080 -e APP_ADMIN_PORT=8081 ci-starter:${{ github.sha }}
+
+      - name: Check health endpoint
+        run: |
+          for attempt in $(seq 1 20); do
+            if curl --fail --silent http://localhost:8080/live >/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          curl --fail --silent http://localhost:8080/ | grep -F '"version":"ci-${{ github.sha }}"'
+
+      - name: Check message and feature flag
+        run: |
+          test "$(curl -fsS localhost:8080/message)" = "old-greeting"
+          curl -fsS "localhost:8081/admin/feature?enabled=true"
+          test "$(curl -fsS localhost:8080/message)" = "new-greeting"
+          curl -fsS "localhost:8081/admin/feature?enabled=false"
+          test "$(curl -fsS localhost:8080/message)" = "old-greeting"
+
+      - name: Stop application container
+        if: always()
+        run: docker stop ci-starter || true
